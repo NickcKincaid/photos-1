@@ -9,7 +9,8 @@ ROOT=Path(__file__).resolve().parents[1]
 
 class V42SocialTests(unittest.TestCase):
     def test_editorial_social_card_and_version(self):
-        self.assertEqual(build.SITE_VERSION,'V42')
+        # Release synchronization is covered by test_admin_version_sync.py.
+        # The homepage metadata contract must remain valid for future releases.
         path=ROOT/'static/homepage-share.jpg'
         asset=path.read_bytes()
         self.assertTrue(asset.startswith(b'\xff\xd8\xff'))

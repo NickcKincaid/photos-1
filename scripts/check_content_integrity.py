@@ -68,6 +68,34 @@ def git_deletions(root: Path, base_ref: str | None = None):
     return missing, ''
 
 
+def approved_content_deletions(root: Path):
+    import re
+    # V42_INTENTIONAL_DELETION_APPROVAL_V1
+    # A versioned, exact-path acknowledgement. Wildcards and directory approvals
+    # are forbidden; all unlisted deletions remain blocked.
+    approval_file = root / 'scripts/approved_content_deletions.json'
+    if not approval_file.exists():
+        return set(), []
+    try:
+        data = json.loads(approval_file.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or set(data) != {'approved'} or not isinstance(data['approved'], list):
+            raise ValueError('expected an object with only an approved list')
+        approved = set()
+        for path in data['approved']:
+            if (not isinstance(path, str)
+                or not re.fullmatch(r'content/(?:notes|projects)/[A-Za-z0-9][A-Za-z0-9._-]*\.json', path)
+                or '..' in path.split('/')[-1]
+                or '*' in path):
+                raise ValueError('invalid exact content path in approved list')
+            if path in approved:
+                raise ValueError('duplicate approved content path')
+            approved.add(path)
+        return approved, []
+    except (OSError, ValueError, UnicodeError) as exc:
+        # Fail closed on a malformed approval file; never disable the guard.
+        return set(), ['Invalid deletion-approval manifest: '+str(exc)]
+
+
 def inspect(root: Path, archive: Path | None = None, base_ref: str | None = None):
     errors=[]
     # Schema validation is content-driven: zero Notes is valid on a new site,
@@ -80,7 +108,11 @@ def inspect(root: Path, archive: Path | None = None, base_ref: str | None = None
     errors.extend(issues)
     removed,message=git_deletions(root,base_ref)
     if message: errors.append(message)
-    if removed: errors.append('Tracked content/media deletions (review individually): '+', '.join(removed))
+    approved, approval_issues = approved_content_deletions(root)
+    errors.extend(approval_issues)
+    unapproved = [path for path in removed if path not in approved]
+    if unapproved:
+        errors.append('Tracked content/media deletions (review individually): '+', '.join(unapproved))
     if archive:
         missing,previous,current=compare_zip(root,archive)
         if missing: errors.append(f'{len(missing)} files absent compared with {archive.name}: '+', '.join(missing))

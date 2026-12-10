@@ -62,7 +62,19 @@ async function handle(context, headOnly) {
     }
   }
   // Pages' static asset service still contains the pre-migration photographs.
-  return context.env.ASSETS.fetch(context.request);
+  if (!requestedName) return context.env.ASSETS.fetch(context.request);
+  // The download name is a presentation detail; static assets should honor it
+  // just as R2 does. Avoid a cached inline response or an empty conditional 304.
+  const requestHeaders = new Headers(context.request.headers);
+  requestHeaders.delete('If-None-Match');
+  requestHeaders.delete('If-Modified-Since');
+  const fallback = await context.env.ASSETS.fetch(new Request(context.request, {headers: requestHeaders}));
+  if (fallback.status !== 200 && fallback.status !== 206) return fallback;
+  const headers = new Headers(fallback.headers);
+  headers.set('Content-Disposition', `attachment; filename="${requestedName}"`);
+  headers.set('Cache-Control', 'private, no-store');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(headOnly ? null : fallback.body, {status: fallback.status, statusText: fallback.statusText, headers});
 }
 export const onRequestGet = context => handle(context, false);
 export const onRequestHead = context => handle(context, true);

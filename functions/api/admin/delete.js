@@ -93,9 +93,11 @@ export async function onRequestPost(context) {
 
     // Build a manifest without entries for this project's unshared images.
     // Variant files reused by a different photo remain intact.
-    let manifest = null;
+    let manifest = null, manifestRevision = null;
     try {
       const response = await gh(context, '/contents/media/_optimized/manifest.json?ref=main');
+      if (!HASH.test(String(response.sha || ''))) throw Error('Unable to verify thumbnail manifest revision.');
+      manifestRevision = response.sha;
       manifest = decodeContent(response.content);
       if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw Error('Invalid thumbnail manifest.');
     } catch (error) { if (error.status !== 404) throw error; }
@@ -123,6 +125,14 @@ export async function onRequestPost(context) {
     const tree = await gh(context, `/git/trees/${head.tree.sha}?recursive=1`);
     if (tree.truncated || !Array.isArray(tree.tree)) throw Error('GitHub returned an incomplete file list. Nothing was deleted.');
     assertProjectSnapshot(tree, Object.fromEntries([[slug, revision], ...otherFiles.map(file => [file.name.slice(0, -5), file.sha])]), true);
+    // The thumbnail manifest can change independently of project JSON. Never
+    // rewrite it or remove its variants from a stale snapshot.
+    const pinnedManifest = tree.tree.find(x => x.type === 'blob' && x.path === 'media/_optimized/manifest.json');
+    if ((pinnedManifest?.sha ?? null) !== manifestRevision || (pinnedManifest && !HASH.test(String(pinnedManifest.sha || '')))) {
+      const error = Error('Thumbnail manifest changed during deletion. Refresh and retry.');
+      error.status = 409;
+      throw error;
+    }
     const paths = new Set(tree.tree.filter(x => x.type === 'blob').map(x => x.path));
     const projectPath = `content/projects/${slug}.json`;
     if (!paths.has(projectPath)) throw Error('The project was changed while deleting. Refresh and retry.');
