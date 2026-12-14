@@ -44,12 +44,12 @@ test('OAuth callback and login error responses are explicitly private',async()=>
   assertPrivate(await callback({env,request:new Request(origin+'/api/auth/callback?code=secret&state=bad')}),403);
   assertPrivate(login({env:{},request:new Request(origin+'/api/auth/login')}),503);
 });
-test('OAuth credential requests refuse redirects, and failed provider clears state',async()=>{
+test('OAuth credential requests do not follow redirects, and failed provider clears state',async()=>{
   const original=globalThis.fetch;const calls=[];const state='a'.repeat(48);
   globalThis.fetch=async(url,options)=>{calls.push(options);if(calls.length===1)return Response.json({access_token:'test'});throw Error('provider redirect rejected');};
   try {
     const result=await callback({env,request:new Request(origin+`/api/auth/callback?code=code&state=${state}`,{headers:{Cookie:`photo_oauth_state=${state}`}})});
-    assertPrivate(result,502);assert.equal(calls.length,2);assert.ok(calls.every(c=>c.redirect==='error'));
+    assertPrivate(result,502);assert.equal(calls.length,2);assert.ok(calls.every(c=>c.redirect==='manual'));
     assert.match(result.headers.get('set-cookie'),/Max-Age=0/);
   } finally {globalThis.fetch=original;}
 });
